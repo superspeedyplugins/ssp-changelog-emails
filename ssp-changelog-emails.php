@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: Super Speedy Plugins — Changelog Emails
- * Description: Sends product-update (changelog) emails to plugin owners via Super Speedy Emails. A worked reference implementation of a support-email TYPE — read each plugin's readme.txt and email owners when a new version ships. The product→slug map derives itself from what ships plus auth-server's license-config.json; adapt the readme location to your own setup. Requires Super Speedy Emails 1.11.0+.
- * Version:     1.6.6
+ * Description: The store's own Support Email types for Super Speedy Emails: product-update (changelog) emails to plugin owners when a new version is on the update server, and the early access lifecycle emails ("your build is ready" and "the change you asked for is released"). Requires Super Speedy Emails 1.44.2+; the early access emails need ssp-licensing 1.38.0+.
+ * Version:     1.6.7
  * Author:      Super Speedy Plugins
  * Author URI:  https://www.superspeedyplugins.com
  * License:     GPL-3.0-or-later
@@ -423,6 +423,16 @@ class SSP_Changelog_Emails {
 
         $map = self::product_map();
         return isset( $map[ $product_id ] ) ? $map[ $product_id ] : '';
+    }
+
+    /** Public: the plugin slug a product is mapped to, '' when none ships (early access emails). */
+    public static function slug_for_product( $product_id ) {
+        return self::slug_for( $product_id );
+    }
+
+    /** Public: does a {slug}.json ship on the update server? One stat (early access emails). */
+    public static function plugin_ships( $slug ) {
+        return self::ships( $slug );
     }
 
     private static function name_for( $product_id, $slug ) {
@@ -1245,3 +1255,7 @@ class SSP_Changelog_Emails {
 }
 
 add_action( 'plugins_loaded', array( 'SSP_Changelog_Emails', 'init' ) );
+
+// The early access lifecycle types: "your build is ready" and "the change you asked for is released".
+require_once __DIR__ . '/includes/class-sspce-early-access.php';
+add_action( 'plugins_loaded', array( 'SSPCE_Early_Access', 'init' ) );

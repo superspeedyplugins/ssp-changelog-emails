@@ -17,3 +17,11 @@ Run `bash .tests/negative-controls.sh` after the main suite. It moves one synthe
 For a selected PHP group: source `.tests/fleet/site.sh`, run `wp eval-file "$CHANGELOG_ROOT/.tests/fleet/seed.php"`, then `wp eval-file "$CHANGELOG_ROOT/.tests/fleet/03-lifecycle.php"` (substitute the desired group). Do not skip the entry reset: legacy baseline advancement examines all actual support records for that product.
 
 Current SSE support sending uses synchronous fan-out and scheduled pause/resume, with no separate cancellable support-job API. Tests exercise those actual controls and do not invent cancellation. Fan-out completion advances the Changelog baseline when recipients are queued; mail delivery failure and retries happen later. No-owners and content-fault states retain the pending baseline; legitimate all-skipped recipients complete it.
+
+## Early access lifecycle emails
+
+```bash
+bash .tests/early-access/run.sh
+```
+
+Runs on the retained store copy http://journey-early-access.ssp-licensing.localhost:8081 (ssp-licensing's parallel-dev site), with this checkout symlinked in and the test-only mu-plugin `.tests/early-access/mu/sspce-ea-test.php`, which stands in for ssp-licensing 1.38.0's `ssp_ea_stage_changed` / `ssp_ea_release_updated` until that version is installed and points `{slug}.json` at `sspce-ea-assets/`. Each step is a fresh wp-cli process; sends come from the real `sspce_ea_run` cron event, the scheduled `sse_support_email_check` and the queue drain, and are asserted from the site's captured mail (`journey-mail/`). The walk: requested, built (build-ready email), testing (none), released with the update server behind (none), update server caught up (released email), unsubscribe through the email's own link, a second build (refused). The run resets its fixtures on entry and ends by setting the shared site back to Log-only with sending paused. Negative controls: `SSPCE_NEGATIVE=server-ahead` and `SSPCE_NEGATIVE=no-unsub` must each print "NEGATIVE CONTROL OK". Log: `.data/evidence/early-access/run.log`.

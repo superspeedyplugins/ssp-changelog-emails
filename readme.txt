@@ -3,11 +3,12 @@ Contributors: superspeedy
 Requires Plugins: super-speedy-emails
 Requires at least: 6.0
 Requires PHP: 7.4
+Tested up to: 7.1.4
 Stable tag: 1.6.6
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
-A worked reference implementation of a Super Speedy Emails support-email type: read each plugin's readme.txt changelog and email the plugin's owners when a new version ships.
+The store's own Super Speedy Emails Support Email types: product-update (changelog) emails to plugin owners when a new version is on the update server, and the early access lifecycle emails ("your build is ready" and "the change you asked for is released").
 
 == Description ==
 
@@ -20,7 +21,12 @@ Super Speedy Emails ships a generic support-email engine — it resolves the aud
 
 Admins then create Support Emails *of* that type in wp-admin, and the editor lists the type's own placeholders.
 
-This plugin registers the `changelog` type (mode `per_product`) for the "read a readme.txt changelog" case, and is the same implementation Super Speedy Plugins uses to email its own customers when a plugin updates. It requires Super Speedy Emails 1.11.0 or later; on an older engine it registers nothing and sends nothing.
+This plugin is the home for superspeedyplugins.com's own Support Email types. It registers:
+
+* `changelog` (mode `per_product`), described below.
+* `early_access_build_ready` and `early_access_released` (mode `per_user`, category product updates), in `includes/class-sspce-early-access.php`. They email an early access tester when their build is ready (the release moves to built or testing, or gets a new build), and the customer who asked for a change when it is released and the plugin version containing it is on the update server. They need ssp-licensing 1.38.0 or later, whose `ssp_ea_stage_changed` and `ssp_ea_release_updated` actions they listen for, and they send straight away through a one-off run as well as at the record's scheduled hour. One draft record of each is created on first load for an admin to review and switch on.
+
+The `changelog` type (mode `per_product`) for the "read a readme.txt changelog" case, and is the same implementation Super Speedy Plugins uses to email its own customers when a plugin updates. It requires Super Speedy Emails 1.11.0 or later; on an older engine it registers nothing and sends nothing.
 
 **To adapt it to your own products:**
 
@@ -42,6 +48,24 @@ When a customer owns the same product directly and through a bundle, any active 
 These sit alongside the core engine's own tokens (`{first_name}`, `{product_name}`, `{unsubscribe_url}`, `{manage_url}`, `{site_name}`, `{site_url}`), which the engine fills per-recipient *after* this plugin runs. Both single-brace (`{changelog}`) and double-brace (`{{changelog}}`) forms are accepted. Any token neither this plugin nor the core recognises is left untouched.
 
 == Changelog ==
+
+= 1.6.7 (28th November 2026) =
+* Added the "Early access: your build is ready" Support Email: when an early access release moves to built or testing, or gets a new build, each tester gets a link to their release page and the release's "give this to your AI" test prompt.
+* Added the "Early access: the change you asked for is released" Support Email: once the release is marked released and the plugin version containing it is on the update server, the customer who asked for it gets the version, their request and a link to ask for the next change.
+* Both are product-update emails, so "Unsubscribe from product updates" stops them, and each is created once as a draft for an admin to review before switching it on.
+* Both need ssp-licensing 1.38.0 or later and Super Speedy Emails 1.44.2 or later.
+
+= 1.6.6 (19th August 2026) =
+* Each changelog Support Email keeps its own version baseline even when several target the same product.
+
+= 1.6.5 (18th August 2026) =
+* Expired-licence audiences are measured from the stored renewal date.
+
+= 1.6.4 (18th August 2026) =
+* Fixed the licence audience choosing the wrong ownership row when a customer has several for one product.
+
+= 1.6.3 (18th August 2026) =
+* Added a combined "Renewal/expiry date passed 6+ months ago" audience.
 
 = 1.6.2 (18th August 2026) =
 * Three new "Send to" audiences on each changelog Support Email: licences expired within the last 6 months, expired 6 to 12 months ago, and expired more than 12 months ago. The bands never overlap, so separate records can cover the whole expired base without anyone receiving two emails.
