@@ -10,10 +10,11 @@ URL=http://journey-early-access.ssp-licensing.localhost:8081
 [[ -f "$SITE/wp-config.php" ]] || { echo "FAIL: $SITE is not a WordPress site"; exit 2; }
 case "$(cd "$SITE" && pwd -P)" in /var/www/sites/*|/mnt/wsl/sites/*) ;; *) echo "FAIL: refusing a site outside the parallel-dev tree"; exit 2;; esac
 STEP="$ROOT/.tests/early-access/step.php"
-EVID="$ROOT/.data/evidence/early-access"
+EVID="$ROOT/.data/evidence/early-access${SSPCE_RELEASE:+-$SSPCE_RELEASE}"
 mkdir -p "$EVID"
 echo "Site: $URL  ($SITE)"
 echo "Plugin: $ROOT"
+echo "Release shape: ${SSPCE_RELEASE:-1.38.0} (SSPCE_RELEASE=legacy for a release created before ssp-licensing 1.38.0)"
 
 wpx() { wp --path="$SITE" "$@"; }
 
@@ -31,6 +32,9 @@ runs() { # the real events: the type's event run, then the queue drain
 }
 finish() { step finish || status=1; }
 : >"$EVID/run.log"
+# The site logs PHP warnings to its debug.log, not to wp-cli's output: note where it ends now.
+DEBUG_LOG="$SITE/wp-content/debug.log"
+debug_from=$(( $(stat -c %s "$DEBUG_LOG" 2>/dev/null || echo 0) + 1 ))
 
 must reset
 must seed
@@ -76,6 +80,15 @@ must expect-unsubscribed
 must second-build
 runs
 must expect-refused
+# The testers own nothing, and the engine reaches them through the type's recipients callback:
+# nothing this plugin or the engine logged during the walk may warn (1.6.7 warned that each tester
+# was outside the audience).
+tail -c "+$debug_from" "$DEBUG_LOG" 2>/dev/null > "$EVID/debug-during-walk.log"
+if grep -E "ssp-changelog-emails|super-speedy-emails|sspce|SSE_" "$EVID/debug-during-walk.log" | grep -E "Warning|Fatal|Notice|Deprecated|doing_it_wrong|owns none"; then
+	echo "FAIL: warnings from Changelog Emails or Super Speedy Emails during the walk ($EVID/debug-during-walk.log)"; status=1
+else
+	echo "PASS: no warnings from Changelog Emails or Super Speedy Emails during the walk"
+fi
 finish
 [[ $status == 0 ]] && echo "ALL PASS" || echo "FAILED"
 exit "$status"

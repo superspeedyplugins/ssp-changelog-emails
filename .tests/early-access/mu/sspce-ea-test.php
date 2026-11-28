@@ -31,7 +31,8 @@ add_action( 'plugins_loaded', static function () {
 		return $check;
 	}, 10, 3 );
 	$fire = static function ( $meta_id, $id, $key, $value ) use ( &$old ) {
-		if ( 'ssp_early_access' !== get_post_type( $id ) ) {
+		// Only the three watched keys: other release meta (the prompts, the try steps) is an array.
+		if ( ! in_array( $key, array( '_ssp_ea_stage', '_ssp_ea_version', '_ssp_ea_folder' ), true ) || 'ssp_early_access' !== get_post_type( $id ) ) {
 			return;
 		}
 		$was = (string) ( $old[ $id ][ $key ] ?? '' );

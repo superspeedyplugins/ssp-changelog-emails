@@ -49,11 +49,16 @@ These sit alongside the core engine's own tokens (`{first_name}`, `{product_name
 
 == Changelog ==
 
+= 1.6.8 (28th November 2026) =
+* The early access emails now reach every tester, including people who own no product yet.
+* The early access emails now take the requester and the plugin from what ssp-licensing 1.38.0 stores on each release, falling back to the release's single tester and its build zip name only for releases made before 1.38.0.
+* The early access emails need Super Speedy Emails 1.44.3 or later; on an older version they stay off and wp-admin says why.
+
 = 1.6.7 (28th November 2026) =
 * Added the "Early access: your build is ready" Support Email: when an early access release moves to built or testing, or gets a new build, each tester gets a link to their release page and the release's "give this to your AI" test prompt.
 * Added the "Early access: the change you asked for is released" Support Email: once the release is marked released and the plugin version containing it is on the update server, the customer who asked for it gets the version, their request and a link to ask for the next change.
 * Both are product-update emails, so "Unsubscribe from product updates" stops them, and each is created once as a draft for an admin to review before switching it on.
-* Both need ssp-licensing 1.38.0 or later and Super Speedy Emails 1.44.2 or later.
+* Both need ssp-licensing 1.38.0 or later and Super Speedy Emails 1.44.2 or later (1.44.3 or later from version 1.6.8).
 
 = 1.6.6 (19th August 2026) =
 * Each changelog Support Email keeps its own version baseline even when several target the same product.

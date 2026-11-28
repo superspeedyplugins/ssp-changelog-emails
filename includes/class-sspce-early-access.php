@@ -16,9 +16,11 @@
  * the product_support unsubscribe, the frequency cap and the log all apply; the record's scheduled
  * run is the catch-up (a released email waiting for the update server, a run that hit the lock).
  *
- * Mode per_user: the email is about a person and a release, not a product. next_stage names a step
- * only for a person with something due, so a run reaches nobody else. Who got what is a per-user
- * marker keyed by send mode, so a Log-only rehearsal never consumes a Live send.
+ * Mode per_user: the email is about a person and a release, not a product. The type supplies its own
+ * recipients (Super Speedy Emails 1.44.3's `recipients` callback): everyone with an item due, whether
+ * or not they own a product, so a lead given a build through Chat is reached. next_stage names the
+ * item for each. Who got what is a per-user marker keyed by send mode, so a Log-only rehearsal never
+ * consumes a Live send.
  *
  * Plan: superspeedy-plugin-meta/ssp-changelog-emails/.docs/2026-11-28-early-access-lifecycle-emails.md
  * Copy source: super-speedy-ops/emails/early-access-lifecycle/
@@ -51,11 +53,24 @@ class SSPCE_Early_Access {
         if ( ! function_exists( 'sse_register_support_email_type' ) ) {
             return;
         }
+        // The types need Super Speedy Emails 1.44.3's `recipients` callback: on an older engine they
+        // would reach only product owners, so they are not registered and wp-admin says why.
+        if ( ! method_exists( 'SSE_Support_Types', 'has_own_recipients' ) ) {
+            add_action( 'admin_notices', array( __CLASS__, 'engine_too_old_notice' ) );
+            return;
+        }
         add_action( 'sse_register_support_email_types', array( __CLASS__, 'register_types' ) );
         add_action( 'init', array( __CLASS__, 'maybe_seed' ), 20 );
         add_action( 'ssp_ea_stage_changed', array( __CLASS__, 'on_stage_changed' ), 10, 3 );
         add_action( 'ssp_ea_release_updated', array( __CLASS__, 'on_release_updated' ), 10, 2 );
         add_action( self::RUN_HOOK, array( __CLASS__, 'run' ), 10, 1 );
+    }
+
+    public static function engine_too_old_notice() {
+        if ( ! current_user_can( 'manage_options' ) ) {
+            return;
+        }
+        echo '<div class="notice notice-error"><p>' . esc_html__( 'Changelog Emails: the early access emails (build ready, change released) need Super Speedy Emails 1.44.3 or later, so they are switched off until it is updated.', 'ssp-changelog-emails' ) . '</p></div>';
     }
 
     /* --------------------------------------------------------------------- */
@@ -80,13 +95,11 @@ class SSPCE_Early_Access {
     }
 
     public static function register_types() {
-        $help = array( 'products' => __( 'Who can be reached: customers who own any ticked product. Tick every product, since early access testers may own any of them.', 'ssp-changelog-emails' ) );
         $base = array(
             'mode'      => 'per_user',
             'category'  => 'product_support',
             'stages'    => 1,
             'freq_cap'  => array( 'max' => 5, 'days' => 1 ),
-            'help'      => $help,
         );
         sse_register_support_email_type( self::BUILD, $base + array(
             'label'        => __( 'Early access: your build is ready', 'ssp-changelog-emails' ),
@@ -104,6 +117,10 @@ class SSPCE_Early_Access {
 
     private static function callbacks( $kind ) {
         return array(
+            // Everyone with one of these due, product owner or not (a lead given a build).
+            'recipients' => static function ( $context ) use ( $kind ) {
+                return SSPCE_Early_Access::recipients( $kind );
+            },
             'next_stage' => static function ( $context, $sent ) use ( $kind ) {
                 return SSPCE_Early_Access::next_stage( $kind, $context );
             },
@@ -156,7 +173,7 @@ class SSPCE_Early_Access {
 
     /**
      * Create one draft record of each type, once. Dave reviews the copy and sets them Active.
-     * Every published product is ticked: the per_user audience is "owns a ticked product".
+     * No products are ticked: the type supplies its own recipients.
      */
     public static function maybe_seed() {
         if ( get_option( self::SEEDED ) || ! class_exists( 'SSE_Support_Rules' ) || ! SSE_Support_Types::get( self::BUILD ) ) {
@@ -166,9 +183,6 @@ class SSPCE_Early_Access {
         foreach ( SSE_Support_Rules::get_all() as $r ) {
             $have[ (string) ( $r->uid ?? '' ) ] = true;
         }
-        $products = function_exists( 'wc_get_products' )
-            ? array_map( 'intval', wc_get_products( array( 'status' => 'publish', 'limit' => -1, 'return' => 'ids' ) ) )
-            : array();
         foreach ( array( self::BUILD => 'sspce-ea-build-ready', self::RELEASED => 'sspce-ea-released' ) as $kind => $uid ) {
             if ( isset( $have[ $uid ] ) ) {
                 continue;
@@ -179,7 +193,7 @@ class SSPCE_Early_Access {
                 'type'          => $kind,
                 'name'          => $copy['name'],
                 'status'        => 'draft',
-                'product_ids'   => $products,
+                'product_ids'   => array(),
                 'subject'       => $copy['subject'],
                 'body'          => $copy['body'],
                 'footer'        => self::default_footer( $kind ),
@@ -237,9 +251,10 @@ class SSPCE_Early_Access {
     }
 
     /**
-     * The customer(s) a release's request came from: `_ssp_ea_requested_by` when ssp-licensing
-     * stores it; otherwise a release with a request and exactly one grantee (the shape Chat and the
-     * request form create). A group release with a request but no requester names nobody.
+     * The customer(s) a release's request came from: `_ssp_ea_requested_by`, which ssp-licensing
+     * 1.38.0 stores on every release created from a request. Only a release without it (created
+     * before 1.38.0) falls back to: a request and exactly one grantee (the shape Chat and the request
+     * form created). A group release with a request but no requester names nobody.
      *
      * @return int[]
      */
@@ -275,6 +290,10 @@ class SSPCE_Early_Access {
                 trigger_error( sprintf( 'ssp-changelog-emails: early access release %d was released but its plugin (%s) or version (%s) is unknown, so its "released" email cannot tell when the update server has it and will not send.', (int) $release_id, '' === $slug ? 'no slug' : $slug, '' === (string) $version ? 'none' : $version ), E_USER_WARNING );
                 return;
             }
+            if ( ! SSP_Changelog_Emails::plugin_ships( $slug ) ) {
+                // Recorded anyway: the email goes once {slug}.json exists and reaches the version.
+                trigger_error( sprintf( 'ssp-changelog-emails: early access release %d names plugin %s, which has no %s.json on the update server yet, so its "released" email waits until it does.', (int) $release_id, esc_html( $slug ), esc_html( $slug ) ), E_USER_WARNING );
+            }
         }
         $events = self::events();
         $now    = time();
@@ -293,24 +312,7 @@ class SSPCE_Early_Access {
         }
         $events[ $release_id ][ $kind ][ $key ] = array( 'version' => (string) $version, 'at' => $now, 'users' => $users );
         update_option( self::EVENTS, $events, false );
-        self::warn_unreachable( $kind, $release_id, $users );
         self::queue_runs( $kind );
-    }
-
-    /** Recipients outside every record's audience cannot be emailed by the engine; say so. */
-    private static function warn_unreachable( $kind, $release_id, $users ) {
-        $products = array();
-        foreach ( self::records( $kind, false ) as $r ) {
-            $products = array_merge( $products, (array) $r->product_ids );
-        }
-        $products = array_values( array_unique( array_map( 'intval', $products ) ) );
-        foreach ( $users as $uid ) {
-            $u   = get_userdata( $uid );
-            $sub = $u ? SSE_Subscribers::get_by_email( $u->user_email ) : null;
-            if ( ! $products || ! $sub || ! SSE_Product_Owners::rows_for_subscribers( array( (int) $sub->id ), $products ) ) {
-                trigger_error( sprintf( 'ssp-changelog-emails: user %d (early access release %d) owns none of the products ticked on the %s Support Email, so the Support Email engine cannot reach them and they get no email.', (int) $uid, (int) $release_id, esc_html( $kind ) ), E_USER_WARNING );
-            }
-        }
     }
 
     /** Records of a type; Active ones only by default. */
@@ -416,6 +418,30 @@ class SSPCE_Early_Access {
         return $best;
     }
 
+    /**
+     * The type's recipients: every user with an item of this kind due now. Read-only, so it also
+     * serves the engine's previews and counts.
+     *
+     * @return int[]
+     */
+    public static function recipients( $kind ) {
+        $users = array();
+        foreach ( self::events() as $kinds ) {
+            foreach ( (array) ( $kinds[ $kind ] ?? array() ) as $item ) {
+                foreach ( (array) $item['users'] as $uid ) {
+                    $users[ (int) $uid ] = true;
+                }
+            }
+        }
+        $out = array();
+        foreach ( array_keys( $users ) as $uid ) {
+            if ( $uid > 0 && null !== self::due( $kind, $uid ) ) {
+                $out[] = $uid;
+            }
+        }
+        return $out;
+    }
+
     private static function item_ready( $kind, $release_id, $version, $user_id ) {
         if ( ! SSP_Early_Access::can_see( $release_id, $user_id ) ) {
             return false;
@@ -434,14 +460,20 @@ class SSPCE_Early_Access {
     }
 
     /**
-     * The plugin a release is a build of: `_ssp_ea_plugin` if ssp-licensing stores it, else a build
-     * zip named `<slug>-<version>.zip` (or `<slug>.zip`) whose {slug}.json ships, else the first
-     * "Keep it" bundle product the changelog product map knows.
+     * The plugin a release is a build of. ssp-licensing 1.38.0 names it: the release spec's `plugin`
+     * key, or the `_ssp_ea_plugin` meta behind it. Either present is authoritative, whether or not
+     * its {slug}.json exists yet. Only a release with neither (created before 1.38.0) falls back to a
+     * build zip named `<slug>-<version>.zip` (or `<slug>.zip`) whose {slug}.json ships, then the
+     * first "Keep it" bundle product the changelog product map knows.
      */
     public static function plugin_slug( $release_id ) {
-        $meta = sanitize_title( (string) get_post_meta( $release_id, '_ssp_ea_plugin', true ) );
-        if ( '' !== $meta && SSP_Changelog_Emails::plugin_ships( $meta ) ) {
-            return $meta;
+        $spec  = SSP_Early_Access::release_spec( $release_id );
+        $named = sanitize_title( (string) ( $spec['plugin'] ?? '' ) );
+        if ( '' === $named ) {
+            $named = sanitize_title( (string) get_post_meta( $release_id, '_ssp_ea_plugin', true ) );
+        }
+        if ( '' !== $named ) {
+            return $named;
         }
         foreach ( SSP_Early_Access::release_downloads( $release_id ) as $f ) {
             $name = strtolower( (string) $f['name'] );

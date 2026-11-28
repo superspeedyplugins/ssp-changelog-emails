@@ -11,10 +11,23 @@ if ( false === strpos( ABSPATH, '/sites/ssp-licensing/journey-early-access/' ) )
 	exit( 2 );
 }
 
-const EAT_EMAIL   = 'ea-lifecycle@example.com';
-const EAT_PRODUCT = 1692436; // Super Speedy Emails on the store copy.
-const EAT_SLUG    = 'super-speedy-emails';
-const EAT_STATE   = 'sspce_ea_test_state';
+// The tester owns no product (a lead given a build), the case the Support Email engine could not
+// reach before Super Speedy Emails 1.44.3's `recipients` callback.
+const EAT_EMAIL     = 'ea-tester@example.com';
+// A second grantee of the 1.38.0-shaped release, who also owns nothing and did not ask for it.
+const EAT_COLLEAGUE = 'ea-colleague@example.com';
+const EAT_SLUG      = 'super-speedy-emails';
+const EAT_STATE     = 'sspce_ea_test_state';
+
+/**
+ * Which shape of release the walk creates. Default: as ssp-licensing 1.38.0 creates one from a
+ * request (`_ssp_ea_requested_by`, `_ssp_ea_plugin`, a build zip whose name says nothing, two
+ * grantees), so only the meta can identify the requester and the plugin. SSPCE_RELEASE=legacy: a
+ * release created before 1.38.0 (no meta, `<slug>-<version>.zip`, one grantee), for the fallbacks.
+ */
+function eat_legacy() {
+	return 'legacy' === getenv( 'SSPCE_RELEASE' );
+}
 
 function eat_fail( $msg ) {
 	fwrite( STDERR, "FAIL: $msg\n" );
@@ -44,13 +57,13 @@ function eat_mails() {
 	natsort( $files );
 	return array_values( $files );
 }
-/** Mails captured since the mark, to the test customer. */
-function eat_new_mails() {
+/** Mails captured since the mark, to the tester (or another address). */
+function eat_new_mails( $email = EAT_EMAIL ) {
 	$out = array();
 	foreach ( array_slice( eat_mails(), (int) eat_state( 'mark' ) ) as $f ) {
 		$j = json_decode( (string) file_get_contents( $f ), true );
 		$to = is_array( $j['to'] ) ? implode( ',', $j['to'] ) : (string) $j['to'];
-		if ( false !== stripos( $to, EAT_EMAIL ) ) {
+		if ( false !== stripos( $to, $email ) ) {
 			$out[] = array( 'json' => $f, 'html' => substr( $f, 0, -5 ) . '.html', 'subject' => (string) $j['subject'] );
 		}
 	}
@@ -59,9 +72,31 @@ function eat_new_mails() {
 function eat_mark() {
 	eat_state( 'mark', count( eat_mails() ) );
 }
-function eat_user() {
-	$u = get_user_by( 'email', EAT_EMAIL );
-	return $u ? $u : eat_fail( 'test customer missing; run seed first' );
+function eat_user( $email = EAT_EMAIL ) {
+	$u = get_user_by( 'email', $email );
+	return $u ? $u : eat_fail( "test user $email missing; run seed first" );
+}
+/** A plain WordPress user with no order: owns nothing. */
+function eat_ensure_user( $email, $first ) {
+	$u = get_user_by( 'email', $email );
+	if ( ! $u ) {
+		$id = wp_insert_user( array( 'user_login' => sanitize_user( strtok( $email, '@' ) ), 'user_email' => $email, 'user_pass' => wp_generate_password( 24 ), 'first_name' => $first, 'role' => 'customer' ) );
+		if ( is_wp_error( $id ) ) {
+			eat_fail( $id->get_error_message() );
+		}
+		$u = get_user_by( 'id', $id );
+	}
+	return $u;
+}
+/** The user's ownership rows in Super Speedy Emails, through any subscriber row they have. */
+function eat_owned( $email ) {
+	$ids = array();
+	foreach ( array( SSE_Subscribers::get_by_email( $email ), SSE_Subscribers::get_by_user_id( eat_user( $email )->ID ) ) as $s ) {
+		if ( $s ) {
+			$ids[] = (int) $s->id;
+		}
+	}
+	return $ids ? SSE_Product_Owners::rows_for_subscribers( $ids, null ) : array();
 }
 function eat_record( $uid ) {
 	foreach ( SSE_Support_Rules::get_all() as $r ) {
@@ -85,7 +120,8 @@ function eat_create_release( $key, $title, $version ) {
 	$folder = EAT_SLUG . '-' . $version . '-eat-' . $key;
 	$dir    = SSP_Early_Access::dir() . '/' . $folder;
 	wp_mkdir_p( $dir );
-	file_put_contents( "$dir/" . EAT_SLUG . "-$version.zip", 'test zip' );
+	// A 1.38.0 release's zip name is deliberately uninformative: only `_ssp_ea_plugin` names the plugin.
+	file_put_contents( "$dir/" . ( eat_legacy() ? EAT_SLUG . "-$version.zip" : 'build.zip' ), 'test zip' );
 	$id = wp_insert_post( array(
 		'post_type'   => SSP_Early_Access::RELEASE,
 		'post_status' => 'publish',
@@ -103,6 +139,14 @@ function eat_create_release( $key, $title, $version ) {
 	update_post_meta( $id, '_ssp_ea_prompts', array( array( 'label' => 'Test it for me', 'text' => "Install the Super Speedy Emails build from my early access page on my staging site. Open Emails > Support Emails, edit any email, use Send test with a different address, and check it arrives. Write me a short report with screenshots so I can paste it back to the developer." ) ) );
 	if ( ! SSP_Early_Access::grant( $id, eat_user()->ID ) ) {
 		eat_fail( 'grant failed' );
+	}
+	if ( ! eat_legacy() ) {
+		// What ssp-licensing 1.38.0 stores on a release created from a request.
+		update_post_meta( $id, '_ssp_ea_requested_by', eat_user()->ID );
+		update_post_meta( $id, '_ssp_ea_plugin', EAT_SLUG );
+		if ( ! SSP_Early_Access::grant( $id, eat_user( EAT_COLLEAGUE )->ID ) ) {
+			eat_fail( 'grant to the colleague failed' );
+		}
 	}
 	eat_state( $key, $id );
 	eat_state( $key . '_folder', $folder );
@@ -135,35 +179,25 @@ switch ( $step ) {
 		}
 		delete_option( EAT_STATE );
 		delete_option( 'sspce_ea_events' );
-		$user = get_user_by( 'email', EAT_EMAIL );
-		if ( ! $user ) {
-			$uid = wc_create_new_customer( EAT_EMAIL, 'ea-lifecycle', wp_generate_password(), array( 'first_name' => 'Robin' ) );
-			if ( is_wp_error( $uid ) ) {
-				eat_fail( $uid->get_error_message() );
+		// Two plain users with no order: they own nothing. Their subscriber rows go on the way IN,
+		// so every run proves the engine reaches someone it has never emailed.
+		foreach ( array( EAT_EMAIL => 'Robin', EAT_COLLEAGUE => 'Sam' ) as $email => $first ) {
+			$user = eat_ensure_user( $email, $first );
+			delete_user_meta( $user->ID, '_sspce_ea_sent' );
+			foreach ( SSE_Suppressions::get_scopes_for_email( $email ) as $scope ) {
+				SSE_Suppressions::remove( $email, is_object( $scope ) ? $scope->scope : (string) $scope );
 			}
-			update_user_meta( $uid, 'first_name', 'Robin' );
-			update_user_meta( $uid, 'billing_first_name', 'Robin' );
-			$order = wc_create_order( array( 'customer_id' => $uid ) );
-			$order->add_product( wc_get_product( wc_get_product( EAT_PRODUCT )->get_children()[0] ), 1 );
-			$order->set_billing_email( EAT_EMAIL );
-			$order->set_billing_first_name( 'Robin' );
-			$order->calculate_totals();
-			$order->update_status( 'completed' );
-			$user = get_user_by( 'id', $uid );
-		}
-		delete_user_meta( $user->ID, '_sspce_ea_sent' );
-		foreach ( SSE_Suppressions::get_scopes_for_email( EAT_EMAIL ) as $scope ) {
-			SSE_Suppressions::remove( EAT_EMAIL, is_object( $scope ) ? $scope->scope : (string) $scope );
-		}
-		if ( SSE_Suppressions::is_suppressed( EAT_EMAIL, 'product_support' ) ) {
-			eat_fail( 'could not clear the product_support unsubscribe' );
-		}
-		$sub = SSE_Subscribers::get_by_email( EAT_EMAIL );
-		if ( ! $sub ) {
-			eat_fail( 'the completed order did not create a Super Speedy Emails subscriber' );
-		}
-		if ( ! SSE_Product_Owners::rows_for_subscribers( array( (int) $sub->id ), array( EAT_PRODUCT ) ) ) {
-			eat_fail( 'the test customer does not own the product in Super Speedy Emails' );
+			if ( SSE_Suppressions::is_suppressed( $email, 'product_support' ) ) {
+				eat_fail( "could not clear the product_support unsubscribe for $email" );
+			}
+			foreach ( array( SSE_Subscribers::get_by_email( $email ), SSE_Subscribers::get_by_user_id( $user->ID ) ) as $sub ) {
+				if ( $sub ) {
+					SSE_Subscribers::delete( (int) $sub->id );
+				}
+			}
+			if ( eat_owned( $email ) || wc_get_orders( array( 'customer' => $email, 'limit' => 1, 'return' => 'ids' ) ) ) {
+				eat_fail( "$email owns something; the walk needs a tester who owns nothing" );
+			}
 		}
 		eat_set_assets_version( '1.44.2' );
 		// The records the type seeded (draft), switched on for the walk, with the scheduled
@@ -181,7 +215,7 @@ switch ( $step ) {
 		update_option( 'sse_test_mode', 'live' ); // pre_wp_mail capture: nothing leaves the machine.
 		SSE_Support_Emails::set_paused( false );
 		eat_mark();
-		eat_pass( 'seeded: customer owns Super Speedy Emails, records active, Live into the local capture, update server at 1.44.2' );
+		eat_pass( 'seeded: testers own nothing and have no subscriber row, records active, Live into the local capture, update server at 1.44.2, release shape ' . ( eat_legacy() ? 'pre-1.38.0 (legacy)' : '1.38.0' ) );
 		break;
 
 	case 'requested':
@@ -216,8 +250,16 @@ switch ( $step ) {
 		if ( preg_match( '/\{[a-z_]+(\|[^}]*)?\}/', $html . $m[0]['subject'], $left ) ) {
 			eat_fail( 'unfilled placeholder in the email: ' . $left[0] );
 		}
+		$sub = SSE_Subscribers::get_by_email( EAT_EMAIL );
+		if ( ! $sub || (int) $sub->wp_user_id !== (int) eat_user()->ID || eat_owned( EAT_EMAIL ) ) {
+			eat_fail( 'the tester should now have a subscriber row linked to their user and still own nothing' );
+		}
+		$colleague = eat_new_mails( EAT_COLLEAGUE );
+		if ( count( $colleague ) !== ( eat_legacy() ? 0 : 1 ) ) {
+			eat_fail( 'expected ' . ( eat_legacy() ? 0 : 1 ) . ' build-ready email to the other grantee, got ' . count( $colleague ) );
+		}
 		eat_state( 'build_mail', $m[0]['html'] );
-		eat_pass( 'build-ready email captured: ' . $m[0]['subject'] . ' (' . basename( $m[0]['html'] ) . ')' );
+		eat_pass( 'build-ready email captured for a tester who owns nothing: ' . $m[0]['subject'] . ' (' . basename( $m[0]['html'] ) . ')' . ( eat_legacy() ? '' : '; the other grantee got theirs too' ) );
 		break;
 
 	case 'testing':
@@ -227,7 +269,7 @@ switch ( $step ) {
 		break;
 
 	case 'expect-none':
-		$m = eat_new_mails();
+		$m = array_merge( eat_new_mails(), eat_new_mails( EAT_COLLEAGUE ) );
 		if ( $m ) {
 			eat_fail( 'expected no email, got: ' . wp_json_encode( wp_list_pluck( $m, 'subject' ) ) );
 		}
@@ -263,9 +305,12 @@ switch ( $step ) {
 		if ( ! preg_match( '#href="([^"]*/sse/u/\?[^"]*s=product_support[^"]*)"#', $html, $u ) ) {
 			eat_fail( 'no product_support unsubscribe link in the released email' );
 		}
+		if ( eat_new_mails( EAT_COLLEAGUE ) ) {
+			eat_fail( 'the grantee who did not ask for the change got the released email' );
+		}
 		eat_state( 'unsub', html_entity_decode( $u[1] ) );
 		eat_state( 'released_mail', $m[0]['html'] );
-		eat_pass( 'released email captured: ' . $m[0]['subject'] . ' (' . basename( $m[0]['html'] ) . ')' );
+		eat_pass( 'released email captured: ' . $m[0]['subject'] . ' (' . basename( $m[0]['html'] ) . '); found by ' . ( eat_legacy() ? 'the single-grantee and zip-name fallbacks' : '_ssp_ea_requested_by and _ssp_ea_plugin; the other grantee got none' ) );
 		break;
 
 	case 'unsub-url':
