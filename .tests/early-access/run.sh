@@ -20,6 +20,11 @@ wpx() { wp --path="$SITE" "$@"; }
 
 # Setup: this checkout on the site, plus the test-only mu-plugin (1.38.0 stand-in + assets dir).
 ln -sfn "$ROOT" "$SITE/wp-content/plugins/ssp-changelog-emails"
+# ssp-licensing: the canonical checkout unless SSPCE_SSPL names another (a branch worktree).
+SSPL=${SSPCE_SSPL:-$(cd "$ROOT/../.." && pwd)/superspeedyplugins.com/ssp-licensing}
+[[ -f "$SSPL/ssp-licensing.php" ]] || { echo "FAIL: no ssp-licensing at $SSPL"; exit 2; }
+ln -sfn "$SSPL" "$SITE/wp-content/plugins/ssp-licensing"
+echo "ssp-licensing: $SSPL"
 ln -sfn "$ROOT/.tests/early-access/mu/sspce-ea-test.php" "$SITE/wp-content/mu-plugins/sspce-ea-test.php"
 wpx plugin activate ssp-changelog-emails >/dev/null || { echo "FAIL: activate"; exit 1; }
 
@@ -47,6 +52,15 @@ must expect-build-ready
 must testing
 runs
 must expect-none
+# A tester granted after the release reached testing (live: release 1697311, 30 November 2026).
+must late-grant
+runs
+must expect-late-grant
+# A queued run lost to the core cron race (live: release 1697279): only the hourly catch-up runs.
+must lost-run
+wpx cron event run sspce_ea_catchup >>"$EVID/run.log" 2>&1 || echo "(no sspce_ea_catchup event to run)" | tee -a "$EVID/run.log"
+wpx eval 'do_action( "sse_drain_email_queue" );' >>"$EVID/run.log" 2>&1 || true
+must expect-catchup
 if [[ ${SSPCE_NEGATIVE:-} == server-ahead ]]; then
 	# Negative control: the update server already has the version, so the released email must go
 	# at once and the "nothing until the update server has it" assertion must FAIL.
