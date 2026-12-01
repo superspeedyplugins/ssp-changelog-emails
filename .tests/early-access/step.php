@@ -16,6 +16,8 @@ if ( false === strpos( ABSPATH, '/sites/ssp-licensing/journey-early-access/' ) )
 const EAT_EMAIL     = 'ea-tester@example.com';
 // A second grantee of the 1.38.0-shaped release, who also owns nothing and did not ask for it.
 const EAT_COLLEAGUE = 'ea-colleague@example.com';
+// Granted after the release reached testing (live case: release 1697311, 30 November 2026).
+const EAT_LATE      = 'ea-late@example.com';
 const EAT_SLUG      = 'super-speedy-emails';
 const EAT_STATE     = 'sspce_ea_test_state';
 
@@ -181,7 +183,7 @@ switch ( $step ) {
 		delete_option( 'sspce_ea_events' );
 		// Two plain users with no order: they own nothing. Their subscriber rows go on the way IN,
 		// so every run proves the engine reaches someone it has never emailed.
-		foreach ( array( EAT_EMAIL => 'Robin', EAT_COLLEAGUE => 'Sam' ) as $email => $first ) {
+		foreach ( array( EAT_EMAIL => 'Robin', EAT_COLLEAGUE => 'Sam', EAT_LATE => 'Lee' ) as $email => $first ) {
 			$user = eat_ensure_user( $email, $first );
 			delete_user_meta( $user->ID, '_sspce_ea_sent' );
 			foreach ( SSE_Suppressions::get_scopes_for_email( $email ) as $scope ) {
@@ -229,6 +231,7 @@ switch ( $step ) {
 		$id = eat_release( 'a' );
 		eat_set_build( $id, 'a', '1.44.3' );
 		update_post_meta( $id, '_ssp_ea_stage', 'built' );
+		SSP_Early_Access::flush_release_changes(); // ssp-licensing fires the hooks at the end of a writer
 		if ( ! wp_next_scheduled( 'sspce_ea_run', array( (int) eat_record( 'sspce-ea-build-ready' )->id ) ) ) {
 			eat_fail( 'moving to built queued no run of the build-ready email' );
 		}
@@ -265,7 +268,65 @@ switch ( $step ) {
 	case 'testing':
 		eat_mark();
 		update_post_meta( eat_release( 'a' ), '_ssp_ea_stage', 'testing' );
+		SSP_Early_Access::flush_release_changes(); // ssp-licensing fires the hooks at the end of a writer
 		eat_pass( 'stage testing (same build)' );
+		break;
+
+	case 'late-grant':
+		eat_mark();
+		$id = eat_release( 'a' );
+		if ( ! SSP_Early_Access::grant( $id, eat_user( EAT_LATE )->ID ) ) {
+			eat_fail( 'grant to the late tester failed' );
+		}
+		eat_pass( "release $id granted to a third tester while at testing" );
+		break;
+
+	case 'expect-late-grant':
+		$m = eat_new_mails( EAT_LATE );
+		if ( 1 !== count( $m ) ) {
+			eat_fail( 'expected exactly 1 build-ready email to the late tester, got ' . count( $m ) . ': ' . wp_json_encode( wp_list_pluck( $m, 'subject' ) ) );
+		}
+		$html = (string) file_get_contents( $m[0]['html'] );
+		foreach ( array( 'Lee', '1.44.3', esc_url( SSP_Early_Access::account_url( get_post( eat_release( 'a' ) ) ) ) ) as $needle ) {
+			if ( false === strpos( $html, $needle ) ) {
+				eat_fail( "late tester's build-ready email lacks '$needle'" );
+			}
+		}
+		$others = array_merge( eat_new_mails(), eat_new_mails( EAT_COLLEAGUE ) );
+		if ( $others ) {
+			eat_fail( 'the testers already emailed got another: ' . wp_json_encode( wp_list_pluck( $others, 'subject' ) ) );
+		}
+		// Back to the release's own grantees: a pre-1.38.0 release finds its requester only when it
+		// has exactly one grantee, which the released step relies on.
+		SSP_Early_Access::revoke( eat_release( 'a' ), eat_user( EAT_LATE )->ID );
+		eat_pass( 'late tester got the build-ready email (' . basename( $m[0]['html'] ) . '); the others got nothing more' );
+		break;
+
+	case 'lost-run':
+		// The effect of the cron race reproduced on 30 November 2026: the queued run is deleted.
+		// The record's own scheduled hour is moved away from now, so only the hourly catch-up can send.
+		eat_mark();
+		$rec = eat_record( 'sspce-ea-build-ready' );
+		$id  = eat_create_release( 'c', 'Catch-up build', '1.44.5' );
+		eat_set_build( $id, 'c', '1.44.5' );
+		update_post_meta( $id, '_ssp_ea_stage', 'testing' );
+		SSP_Early_Access::flush_release_changes();
+		if ( ! wp_next_scheduled( 'sspce_ea_run', array( (int) $rec->id ) ) ) {
+			eat_fail( 'the new build queued no run, so this step cannot simulate losing it' );
+		}
+		wp_clear_scheduled_hook( 'sspce_ea_run', array( (int) $rec->id ) );
+		SSE_Support_Rules::update( $rec->id, array( 'schedule' => array( 'days' => array( 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday' ), 'hour' => ( (int) wp_date( 'G' ) + 12 ) % 24 ) ) );
+		eat_pass( "release $id built at 1.44.5 and testing; its queued run deleted; the record's scheduled hour moved 12 hours away" );
+		break;
+
+	case 'expect-catchup':
+		$m = eat_new_mails();
+		if ( 1 !== count( $m ) || false === strpos( (string) file_get_contents( $m[0]['html'] ), '1.44.5' ) ) {
+			eat_fail( 'expected exactly 1 build-ready email for 1.44.5 from the hourly catch-up, got ' . count( $m ) . ': ' . wp_json_encode( wp_list_pluck( $m, 'subject' ) ) );
+		}
+		// Back to this hour, so the released step's catch-up uses the record's own scheduled run.
+		SSE_Support_Rules::update( eat_record( 'sspce-ea-build-ready' )->id, array( 'schedule' => array( 'days' => array( 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday' ), 'hour' => (int) wp_date( 'G' ) ) ) );
+		eat_pass( 'the hourly catch-up sent the build-ready email for 1.44.5 (' . basename( $m[0]['html'] ) . ')' );
 		break;
 
 	case 'expect-none':
@@ -279,6 +340,7 @@ switch ( $step ) {
 	case 'released':
 		eat_mark();
 		update_post_meta( eat_release( 'a' ), '_ssp_ea_stage', 'released' );
+		SSP_Early_Access::flush_release_changes(); // ssp-licensing fires the hooks at the end of a writer
 		eat_pass( 'stage released while the update server still says 1.44.2' );
 		break;
 
@@ -294,7 +356,7 @@ switch ( $step ) {
 			eat_fail( 'expected exactly 1 released email, got ' . count( $m ) . ': ' . wp_json_encode( wp_list_pluck( $m, 'subject' ) ) );
 		}
 		$html = (string) file_get_contents( $m[0]['html'] );
-		foreach ( array( 'Robin', 'Send test to any address from the Support Email editor', '1.44.3', esc_url( home_url( '/contact/' ) ), 'asked for this change', 's=product_support' ) as $needle ) {
+		foreach ( array( 'Robin', 'Send test to any address from the Support Email editor', '1.44.3', esc_url( (string) apply_filters( 'ssp_my_account_request_url', home_url( '/contact/' ) ) ) /* ssp-licensing 1.38.0+: the request form */, 'asked for this change', 's=product_support' ) as $needle ) {
 			if ( false === strpos( $html, $needle ) ) {
 				eat_fail( "released email lacks '$needle'" );
 			}
@@ -329,6 +391,7 @@ switch ( $step ) {
 		$id = eat_create_release( 'b', 'Send history filter', '1.44.4' );
 		eat_set_build( $id, 'b', '1.44.4' );
 		update_post_meta( $id, '_ssp_ea_stage', 'built' );
+		SSP_Early_Access::flush_release_changes(); // ssp-licensing fires the hooks at the end of a writer
 		eat_pass( "second release $id built after the unsubscribe" );
 		break;
 

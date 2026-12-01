@@ -49,6 +49,10 @@ These sit alongside the core engine's own tokens (`{first_name}`, `{product_name
 
 == Changelog ==
 
+= 1.6.9 (1st December 2026) =
+* A tester given an early access build after it is ready now gets the "build is ready" email (needs ssp-licensing 1.47.1).
+* An hourly check now sends any early access email that is due but has no queued run, so one missed by WordPress cron goes within the hour instead of at the record's next daily run.
+
 = 1.6.8 (28th November 2026) =
 * The early access emails now reach every tester, including people who own no product yet.
 * The early access emails now take the requester and the plugin from what ssp-licensing 1.38.0 stores on each release, falling back to the release's single tester and its build zip name only for releases made before 1.38.0.

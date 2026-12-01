@@ -37,6 +37,12 @@ class SSPCE_Early_Access {
     const SENT     = '_sspce_ea_sent';
     const SEEDED   = 'sspce_ea_seeded';
     const RUN_HOOK = 'sspce_ea_run';
+    /**
+     * Hourly: runs a record when someone is due an item and no event run is queued. WordPress
+     * core's cron deletes a single event that another process queues while a long cron job is
+     * mid-run (reproduced 30 November 2026), and the record's own scheduled run is daily.
+     */
+    const CATCHUP_HOOK = 'sspce_ea_catchup';
     const DELAY    = MINUTE_IN_SECONDS;
     /** An event not sent within this long is dropped (its recipient was unreachable or unsubscribed). */
     const EVENT_TTL = 60 * DAY_IN_SECONDS;
@@ -63,7 +69,11 @@ class SSPCE_Early_Access {
         add_action( 'init', array( __CLASS__, 'maybe_seed' ), 20 );
         add_action( 'ssp_ea_stage_changed', array( __CLASS__, 'on_stage_changed' ), 10, 3 );
         add_action( 'ssp_ea_release_updated', array( __CLASS__, 'on_release_updated' ), 10, 2 );
+        // ssp-licensing 1.47.1: a tester granted after the release was built.
+        add_action( 'ssp_ea_granted', array( __CLASS__, 'on_granted' ), 10, 2 );
         add_action( self::RUN_HOOK, array( __CLASS__, 'run' ), 10, 1 );
+        add_action( self::CATCHUP_HOOK, array( __CLASS__, 'catchup' ) );
+        add_action( 'init', array( __CLASS__, 'schedule_catchup' ) );
     }
 
     public static function engine_too_old_notice() {
@@ -242,6 +252,18 @@ class SSPCE_Early_Access {
         }
     }
 
+    /** A tester given a release that is already built or testing gets that build's email. */
+    public static function on_granted( $release_id, $user_id ) {
+        $release_id = (int) $release_id;
+        if ( self::skip_release( $release_id ) ) {
+            return;
+        }
+        $stage = (string) get_post_meta( $release_id, '_ssp_ea_stage', true );
+        if ( in_array( $stage, self::BUILD_STAGES, true ) ) {
+            self::add_event( self::BUILD, $release_id, (string) get_post_meta( $release_id, '_ssp_ea_version', true ), array( (int) $user_id ) );
+        }
+    }
+
     private static function skip_release( $release_id ) {
         if ( ! class_exists( 'SSP_Early_Access' ) || SSP_Early_Access::RELEASE !== get_post_type( $release_id ) ) {
             return true;
@@ -308,9 +330,16 @@ class SSPCE_Early_Access {
         $events = array_filter( $events );
         $key    = $kind . ':' . $version;
         if ( isset( $events[ $release_id ][ $kind ][ $key ] ) ) {
-            return;
+            // The same build again: only someone new (a tester granted since) needs a run.
+            $had   = array_map( 'intval', (array) $events[ $release_id ][ $kind ][ $key ]['users'] );
+            $added = array_diff( $users, $had );
+            if ( ! $added ) {
+                return;
+            }
+            $events[ $release_id ][ $kind ][ $key ]['users'] = array_values( array_merge( $had, $added ) );
+        } else {
+            $events[ $release_id ][ $kind ][ $key ] = array( 'version' => (string) $version, 'at' => $now, 'users' => $users );
         }
-        $events[ $release_id ][ $kind ][ $key ] = array( 'version' => (string) $version, 'at' => $now, 'users' => $users );
         update_option( self::EVENTS, $events, false );
         self::queue_runs( $kind );
     }
@@ -374,6 +403,49 @@ class SSPCE_Early_Access {
             if ( self::due( $kind, $uid ) ) {
                 wp_schedule_single_event( time() + self::DELAY, self::RUN_HOOK, array( (int) $record_id ) );
                 break;
+            }
+        }
+    }
+
+    /** Recurring, so cron re-adds it after each run; added again here if it is ever missing. */
+    public static function schedule_catchup() {
+        if ( false === wp_next_scheduled( self::CATCHUP_HOOK ) ) {
+            wp_schedule_event( time() + HOUR_IN_SECONDS, 'hourly', self::CATCHUP_HOOK );
+        }
+    }
+
+    /**
+     * Run each Active record that has someone due, would send to someone, and has no queued event
+     * run. Sent markers keep it from sending anything twice. Logged, so a lost event run stays
+     * visible.
+     */
+    public static function catchup() {
+        foreach ( array( self::BUILD, self::RELEASED ) as $kind ) {
+            $due = array();
+            foreach ( self::events() as $kinds ) {
+                foreach ( (array) ( $kinds[ $kind ] ?? array() ) as $item ) {
+                    foreach ( (array) $item['users'] as $uid ) {
+                        if ( ! isset( $due[ (int) $uid ] ) && self::due( $kind, (int) $uid ) ) {
+                            $due[ (int) $uid ] = true;
+                        }
+                    }
+                }
+            }
+            if ( ! $due ) {
+                continue;
+            }
+            foreach ( self::records( $kind ) as $r ) {
+                if ( false !== wp_next_scheduled( self::RUN_HOOK, array( (int) $r->id ) ) ) {
+                    continue;
+                }
+                // Someone unsubscribed stays "due" until the event expires: only run when the
+                // record would actually send to someone.
+                $plan = SSE_Support_Emails::plan_support_email( $r, true );
+                if ( (int) ( $plan['total_will_send'] ?? 0 ) < 1 ) {
+                    continue;
+                }
+                error_log( sprintf( 'ssp-changelog-emails: early access catch-up: %d user(s) due a %s email and no event run queued for record %d; running it now.', count( $due ), $kind, (int) $r->id ) );
+                self::run( (int) $r->id );
             }
         }
     }
