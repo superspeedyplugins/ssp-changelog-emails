@@ -245,10 +245,14 @@ switch ( $step ) {
 		}
 		$html = (string) file_get_contents( $m[0]['html'] );
 		$url  = SSP_Early_Access::account_url( get_post( eat_release( 'a' ) ) );
-		foreach ( array( 'Robin', 'Super Speedy Emails', '1.44.3', esc_url( $url ), 'Write me a short report', 's=product_support' ) as $needle ) {
+		foreach ( array( 'Robin', 'Super Speedy Emails', '1.44.3', esc_url( $url ), 'Write me a short report', 'testing an early build' ) as $needle ) {
 			if ( false === strpos( $html, $needle ) ) {
 				eat_fail( "build-ready email lacks '$needle'" );
 			}
+		}
+		// Transactional (1.7.1): the build they asked for, so no unsubscribe link.
+		if ( false !== strpos( $html, '/sse/u/' ) ) {
+			eat_fail( 'build-ready email carries an unsubscribe link; it is transactional' );
 		}
 		if ( preg_match( '/\{[a-z_]+(\|[^}]*)?\}/', $html . $m[0]['subject'], $left ) ) {
 			eat_fail( 'unfilled placeholder in the email: ' . $left[0] );
@@ -356,7 +360,7 @@ switch ( $step ) {
 			eat_fail( 'expected exactly 1 released email, got ' . count( $m ) . ': ' . wp_json_encode( wp_list_pluck( $m, 'subject' ) ) );
 		}
 		$html = (string) file_get_contents( $m[0]['html'] );
-		foreach ( array( 'Robin', 'Send test to any address from the Support Email editor', '1.44.3', esc_url( (string) apply_filters( 'ssp_my_account_request_url', home_url( '/contact/' ) ) ) /* ssp-licensing 1.38.0+: the request form */, 'asked for this change', 's=product_support' ) as $needle ) {
+		foreach ( array( 'Robin', 'Send test to any address from the Support Email editor', '1.44.3', esc_url( (string) apply_filters( 'ssp_my_account_request_url', home_url( '/contact/' ) ) ) /* ssp-licensing 1.38.0+: the request form */, 'asked for this change' ) as $needle ) {
 			if ( false === strpos( $html, $needle ) ) {
 				eat_fail( "released email lacks '$needle'" );
 			}
@@ -364,26 +368,28 @@ switch ( $step ) {
 		if ( preg_match( '/\{[a-z_]+(\|[^}]*)?\}/', $html . $m[0]['subject'], $left ) ) {
 			eat_fail( 'unfilled placeholder in the email: ' . $left[0] );
 		}
-		if ( ! preg_match( '#href="([^"]*/sse/u/\?[^"]*s=product_support[^"]*)"#', $html, $u ) ) {
-			eat_fail( 'no product_support unsubscribe link in the released email' );
+		if ( false !== strpos( $html, '/sse/u/' ) ) {
+			eat_fail( 'released email carries an unsubscribe link; it is transactional' );
 		}
 		if ( eat_new_mails( EAT_COLLEAGUE ) ) {
 			eat_fail( 'the grantee who did not ask for the change got the released email' );
 		}
-		eat_state( 'unsub', html_entity_decode( $u[1] ) );
 		eat_state( 'released_mail', $m[0]['html'] );
 		eat_pass( 'released email captured: ' . $m[0]['subject'] . ' (' . basename( $m[0]['html'] ) . '); found by ' . ( eat_legacy() ? 'the single-grantee and zip-name fallbacks' : '_ssp_ea_requested_by and _ssp_ea_plugin; the other grantee got none' ) );
 		break;
 
 	case 'unsub-url':
-		echo eat_state( 'unsub' );
+		// The "all emails from us" unsubscribe link (scope global), as the tester would reach it
+		// from any other email: a global user_unsubscribe, the live case of 1 December 2026.
+		$sub = SSE_Subscribers::get_by_email( EAT_EMAIL );
+		echo $sub ? add_query_arg( array( 't' => SSE_Subscribers::ensure_unsubscribe_token( $sub ), 's' => 'global' ), home_url( '/sse/u/' ) ) : '';
 		break;
 
 	case 'expect-unsubscribed':
-		if ( ! SSE_Suppressions::is_suppressed( EAT_EMAIL, 'product_support' ) ) {
-			eat_fail( 'the unsubscribe link did not unsubscribe the customer from product updates' );
+		if ( SSE_Suppressions::unsubscribe_reasons()[0] !== SSE_Suppressions::reason( EAT_EMAIL, 'global' ) ) {
+			eat_fail( 'the link did not record a global user_unsubscribe for the customer: ' . wp_json_encode( SSE_Suppressions::reason( EAT_EMAIL, 'global' ) ) );
 		}
-		eat_pass( 'customer unsubscribed from product updates through the email link' );
+		eat_pass( 'customer unsubscribed from all email through the link (global, user_unsubscribe)' );
 		break;
 
 	case 'second-build':
@@ -395,17 +401,44 @@ switch ( $step ) {
 		eat_pass( "second release $id built after the unsubscribe" );
 		break;
 
+	case 'expect-second-build-ready':
+		// Dave, 2 December 2026: "Transactional emails cannot be unsubscribed".
+		$m = eat_new_mails();
+		if ( 1 !== count( $m ) ) {
+			eat_fail( 'the customer who unsubscribed from all email should still get the build they asked for, got ' . count( $m ) . ': ' . wp_json_encode( wp_list_pluck( $m, 'subject' ) ) );
+		}
+		$row = $GLOBALS['wpdb']->get_row( $GLOBALS['wpdb']->prepare( "SELECT category, legal_basis FROM {$GLOBALS['wpdb']->prefix}sse_email_log WHERE email = %s ORDER BY id DESC LIMIT 1", EAT_EMAIL ) );
+		if ( ! $row || 'transactional' !== $row->category || 'service' !== $row->legal_basis ) {
+			eat_fail( 'the build-ready email should log as transactional / service: ' . wp_json_encode( $row ) );
+		}
+		eat_pass( 'second build-ready email reached the unsubscribed customer, logged transactional / service' );
+		break;
+
+	case 'bounce':
+		SSE_Suppressions::add( EAT_EMAIL, 'global', SSE_Suppressions::REASON_BOUNCE_HARD, 'sspce-test' );
+		eat_pass( 'customer address hard-bounced (global, bounce_hard)' );
+		break;
+
+	case 'third-build':
+		eat_mark();
+		$id = eat_create_release( 'c', 'Send history export', '1.44.5' );
+		eat_set_build( $id, 'c', '1.44.5' );
+		update_post_meta( $id, '_ssp_ea_stage', 'built' );
+		SSP_Early_Access::flush_release_changes();
+		eat_pass( "third release $id built" );
+		break;
+
 	case 'expect-refused':
 		$m = eat_new_mails();
 		if ( $m ) {
-			eat_fail( 'unsubscribed customer still got: ' . wp_json_encode( wp_list_pluck( $m, 'subject' ) ) );
+			eat_fail( 'bounced customer still got: ' . wp_json_encode( wp_list_pluck( $m, 'subject' ) ) );
 		}
 		$plan = SSE_Support_Emails::plan_support_email( eat_record( 'sspce-ea-build-ready' ), true );
 		$row  = $plan['products'][0];
 		if ( (int) $row['suppressed'] < 1 ) {
 			eat_fail( 'the plan does not count the customer as suppressed: ' . wp_json_encode( array_intersect_key( $row, array_flip( array( 'owners', 'suppressed', 'filtered', 'status' ) ) ) ) );
 		}
-		eat_pass( 'no email after the unsubscribe; the plan counts the customer as suppressed' );
+		eat_pass( 'no email to the bounced address; the plan counts the customer as suppressed' );
 		break;
 
 	case 'finish':

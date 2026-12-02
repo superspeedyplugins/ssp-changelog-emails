@@ -49,6 +49,9 @@ These sit alongside the core engine's own tokens (`{first_name}`, `{product_name
 
 == Changelog ==
 
+= 1.7.1 (2nd December 2026) =
+* Early access emails (your build is ready, the change you asked for is released) are now transactional: they reach a tester who unsubscribed from all email and carry no unsubscribe link, and a bounced address still gets none. Needs Super Speedy Emails 1.49.1.
+
 = 1.7.0 (1st December 2026) =
 * A tester given an early access build after it is ready now gets the "build is ready" email (needs ssp-licensing 1.48.0).
 * An hourly check now sends any early access email that is due but has no queued run, so one missed by WordPress cron goes within the hour instead of at the record's next daily run.

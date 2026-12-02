@@ -25,6 +25,11 @@ SSPL=${SSPCE_SSPL:-$(cd "$ROOT/../.." && pwd)/superspeedyplugins.com/ssp-licensi
 [[ -f "$SSPL/ssp-licensing.php" ]] || { echo "FAIL: no ssp-licensing at $SSPL"; exit 2; }
 ln -sfn "$SSPL" "$SITE/wp-content/plugins/ssp-licensing"
 echo "ssp-licensing: $SSPL"
+# super-speedy-emails: the canonical checkout unless SSPCE_SSE names another (a branch worktree).
+SSE=${SSPCE_SSE:-$(cd "$ROOT/../.." && pwd)/super-speedy-emails}
+[[ -f "$SSE/super-speedy-emails.php" ]] || { echo "FAIL: no super-speedy-emails at $SSE"; exit 2; }
+ln -sfn "$SSE" "$SITE/wp-content/plugins/super-speedy-emails"
+echo "super-speedy-emails: $SSE"
 ln -sfn "$ROOT/.tests/early-access/mu/sspce-ea-test.php" "$SITE/wp-content/mu-plugins/sspce-ea-test.php"
 wpx plugin activate ssp-changelog-emails >/dev/null || { echo "FAIL: activate"; exit 1; }
 
@@ -78,20 +83,26 @@ must update-server
 wpx eval 'do_action( "sse_support_email_check" );' >>"$EVID/run.log" 2>&1 || true
 wpx eval 'do_action( "sse_drain_email_queue" );' >>"$EVID/run.log" 2>&1 || true
 must expect-released
-if [[ ${SSPCE_NEGATIVE:-} == no-unsub ]]; then
-	# Negative control: without the unsubscribe, the second build's email must arrive and the
-	# "refused after unsubscribe" assertion must FAIL.
-	must second-build
-	runs
-	if step expect-refused; then echo "NEGATIVE CONTROL FAILED: expect-refused passed without an unsubscribe"; finish; exit 1; fi
-	echo "NEGATIVE CONTROL OK: expect-refused failed as intended"; finish; exit 0
-fi
 unsub=$(wpx eval-file "$STEP" unsub-url 2>/dev/null)
 [[ "$unsub" == http* ]] || { echo "FAIL: no unsubscribe URL"; finish; exit 1; }
 code=$(curl -s -o "$EVID/unsubscribe.html" -w '%{http_code}' "$unsub")
-echo "Unsubscribe GET: HTTP $code" | tee -a "$EVID/run.log"
+echo "Unsubscribe (all email) GET: HTTP $code" | tee -a "$EVID/run.log"
 must expect-unsubscribed
+# Transactional (1.7.1): the build they asked for still reaches them after an unsubscribe.
 must second-build
+runs
+must expect-second-build-ready
+if [[ ${SSPCE_NEGATIVE:-} == no-bounce ]]; then
+	# Negative control: without the bounce, the third build's email must arrive and the
+	# "refused for a bounced address" assertion must FAIL.
+	must third-build
+	runs
+	if step expect-refused; then echo "NEGATIVE CONTROL FAILED: expect-refused passed without a bounce"; finish; exit 1; fi
+	echo "NEGATIVE CONTROL OK: expect-refused failed as intended"; finish; exit 0
+fi
+# A hard bounce still stops it.
+must bounce
+must third-build
 runs
 must expect-refused
 # The testers own nothing, and the engine reaches them through the type's recipients callback:

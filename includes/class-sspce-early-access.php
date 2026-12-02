@@ -13,7 +13,8 @@
  * `ssp_ea_release_updated( $release_id, $version )`. Each is recorded as an event (option
  * sspce_ea_events) with its recipients at that moment, then an event run of every Active record of
  * the type is queued a minute ahead. The run is core's own run_support_email(), so the send mode,
- * the product_support unsubscribe, the frequency cap and the log all apply; the record's scheduled
+ * the suppression gate (transactional since 1.7.1: only a bounce, complaint or manual suppression
+ * stops it), the frequency cap and the log all apply; the record's scheduled
  * run is the catch-up (a released email waiting for the update server, a run that hit the lock).
  *
  * Mode per_user: the email is about a person and a release, not a product. The type supplies its own
@@ -107,7 +108,12 @@ class SSPCE_Early_Access {
     public static function register_types() {
         $base = array(
             'mode'      => 'per_user',
-            'category'  => 'product_support',
+            // Transactional (1.7.1, Dave 2 December 2026: "Transactional emails cannot be
+            // unsubscribed"): each email is about a build or change the recipient asked for or was
+            // given to test, so an unsubscribe does not stop it and it carries no unsubscribe link.
+            // A bounce, complaint or manual suppression still does. Needs Super Speedy Emails
+            // 1.49.1; an older one sends it as product_support with a _doing_it_wrong notice.
+            'category'  => 'transactional',
             'stages'    => 1,
             'freq_cap'  => array( 'max' => 5, 'days' => 1 ),
         );
