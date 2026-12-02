@@ -105,6 +105,14 @@ must bounce
 must third-build
 runs
 must expect-refused
+# A backlog of builds of one release sends only the newest (live, 2 December 2026).
+must clear-bounce
+# Nothing schedules an event run for release c's build: the hourly catch-up is what sends it.
+wpx cron event run sspce_ea_catchup >>"$EVID/run.log" 2>&1 || true
+wpx eval 'do_action( "sse_drain_email_queue" );' >>"$EVID/run.log" 2>&1 || true
+must rapid-builds
+for _ in 1 2 3 4; do runs; done
+must expect-newest-only
 # The testers own nothing, and the engine reaches them through the type's recipients callback:
 # nothing this plugin or the engine logged during the walk may warn (1.6.7 warned that each tester
 # was outside the audience).

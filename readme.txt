@@ -4,7 +4,7 @@ Requires Plugins: super-speedy-emails
 Requires at least: 6.0
 Requires PHP: 7.4
 Tested up to: 7.1.4
-Stable tag: 1.8.0
+Stable tag: 1.9.0
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
@@ -48,6 +48,9 @@ When a customer owns the same product directly and through a bundle, any active 
 These sit alongside the core engine's own tokens (`{first_name}`, `{product_name}`, `{unsubscribe_url}`, `{manage_url}`, `{site_name}`, `{site_url}`), which the engine fills per-recipient *after* this plugin runs. Both single-brace (`{changelog}`) and double-brace (`{{changelog}}`) forms are accepted. Any token neither this plugin nor the core recognises is left untouched.
 
 == Changelog ==
+
+= 1.9.0 (3rd December 2026) =
+* A tester sent several builds of one release before they could be emailed now gets one "your build is ready" email, for the newest build, instead of one per build.
 
 = 1.8.0 (2nd December 2026) =
 * Early access emails (your build is ready, the change you asked for is released) are now transactional: they reach a tester who unsubscribed from all email and carry no unsubscribe link, and a bounced address still gets none. Needs Super Speedy Emails 1.50.0.

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Super Speedy Plugins — Changelog Emails
  * Description: The store's own Support Email types for Super Speedy Emails: product-update (changelog) emails to plugin owners when a new version is on the update server, and the early access lifecycle emails ("your build is ready" and "the change you asked for is released"). Requires Super Speedy Emails 1.44.2+; the early access emails need Super Speedy Emails 1.44.3+ and ssp-licensing 1.38.0+.
- * Version:     1.8.0
+ * Version:     1.9.0
  * Author:      Super Speedy Plugins
  * Author URI:  https://www.superspeedyplugins.com
  * License:     GPL-3.0-or-later
