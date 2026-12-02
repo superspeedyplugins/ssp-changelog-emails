@@ -441,6 +441,47 @@ switch ( $step ) {
 		eat_pass( 'no email to the bounced address; the plan counts the customer as suppressed' );
 		break;
 
+	case 'clear-bounce':
+		// The tester can be emailed again; release c's refused build is then due and goes first.
+		SSE_Suppressions::remove( EAT_EMAIL, 'global' );
+		eat_pass( 'bounce cleared for the tester' );
+		break;
+
+	case 'rapid-builds':
+		// Live, 2 December 2026: one release took eleven builds while its tester could not be
+		// emailed, and the backlog then sent one email per build, oldest first. Four builds land
+		// before any run here; only the newest may be sent.
+		eat_mark();
+		$id = eat_create_release( 'd', 'Send history columns', '1.45.0' );
+		eat_set_build( $id, 'd', '1.45.0' );
+		update_post_meta( $id, '_ssp_ea_stage', 'built' );
+		SSP_Early_Access::flush_release_changes();
+		foreach ( array( '1.45.1', '1.45.2', '1.45.3' ) as $v ) {
+			eat_set_build( $id, 'd', $v );
+			do_action( 'ssp_ea_release_updated', $id, $v ); // what ssp-licensing fires for a new build
+		}
+		$items = (array) ( get_option( 'sspce_ea_events' )[ $id ]['early_access_build_ready'] ?? array() );
+		if ( 4 !== count( $items ) ) {
+			eat_fail( 'expected four build events recorded for release d, got ' . count( $items ) );
+		}
+		eat_pass( "release $id took four builds (1.45.0 to 1.45.3) before any run" );
+		break;
+
+	case 'expect-newest-only':
+		$m = eat_new_mails();
+		if ( 1 !== count( $m ) ) {
+			eat_fail( 'expected exactly 1 email for the four builds, got ' . count( $m ) . ': ' . wp_json_encode( wp_list_pluck( $m, 'subject' ) ) );
+		}
+		$html = (string) file_get_contents( $m[0]['html'] );
+		if ( false === strpos( $html, '1.45.3' ) || preg_match( '/1\.45\.[012]\b/', $html ) ) {
+			eat_fail( 'the one email should be for the newest build, 1.45.3, and name no older one' );
+		}
+		if ( null !== SSPCE_Early_Access::due( SSPCE_Early_Access::BUILD, eat_user()->ID ) ) {
+			eat_fail( 'an older build of release d is still due: ' . wp_json_encode( SSPCE_Early_Access::due( SSPCE_Early_Access::BUILD, eat_user()->ID ) ) );
+		}
+		eat_pass( 'four builds, one email, for the newest (1.45.3); nothing older is due' );
+		break;
+
 	case 'finish':
 		// Put the shared journey site back in the mode the other sessions use it in.
 		update_option( 'sse_test_mode', 'log_only' );

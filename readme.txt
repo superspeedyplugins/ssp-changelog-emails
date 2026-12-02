@@ -49,6 +49,9 @@ These sit alongside the core engine's own tokens (`{first_name}`, `{product_name
 
 == Changelog ==
 
+= 1.8.1 (3rd December 2026) =
+* A tester sent several builds of one release before they could be emailed now gets one "your build is ready" email, for the newest build, instead of one per build.
+
 = 1.8.0 (2nd December 2026) =
 * Early access emails (your build is ready, the change you asked for is released) are now transactional: they reach a tester who unsubscribed from all email and carry no unsubscribe link, and a bounced address still gets none. Needs Super Speedy Emails 1.50.0.
 

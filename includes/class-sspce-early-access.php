@@ -465,7 +465,12 @@ class SSPCE_Early_Access {
     }
 
     /**
-     * The oldest item of this kind due for this user now, or null.
+     * The item of this kind due for this user now, or null: across releases the oldest, and per
+     * release only that release's NEWEST item for the user. An older build of a release that has
+     * a newer one is superseded and never sent (1.8.1): on live, 2 December 2026, one release took
+     * eleven builds while its tester could not be emailed, and the backlog then sent one email per
+     * build, oldest first. If the newest is already sent, or not ready (the release moved on), the
+     * release has nothing due; an older item never takes its place.
      *
      * @return array{release_id:int,version:string,at:int}|null
      */
@@ -478,22 +483,40 @@ class SSPCE_Early_Access {
         $sent = is_array( $sent ) ? $sent : array();
         $best = null;
         foreach ( self::events() as $rid => $kinds ) {
-            foreach ( (array) ( $kinds[ $kind ] ?? array() ) as $item ) {
-                if ( ! in_array( $user_id, array_map( 'intval', (array) $item['users'] ), true ) ) {
-                    continue;
-                }
-                if ( isset( $sent[ self::sent_key( $kind, $rid, $item['version'] ) ] ) ) {
-                    continue;
-                }
-                if ( ! self::item_ready( $kind, (int) $rid, (string) $item['version'], $user_id ) ) {
-                    continue;
-                }
-                if ( null === $best || (int) $item['at'] < $best['at'] ) {
-                    $best = array( 'release_id' => (int) $rid, 'version' => (string) $item['version'], 'at' => (int) $item['at'] );
-                }
+            $newest = self::newest_item( (array) ( $kinds[ $kind ] ?? array() ), $user_id );
+            if ( null === $newest ) {
+                continue;
+            }
+            if ( isset( $sent[ self::sent_key( $kind, $rid, $newest['version'] ) ] ) ) {
+                continue;
+            }
+            if ( ! self::item_ready( $kind, (int) $rid, (string) $newest['version'], $user_id ) ) {
+                continue;
+            }
+            if ( null === $best || (int) $newest['at'] < $best['at'] ) {
+                $best = array( 'release_id' => (int) $rid, 'version' => (string) $newest['version'], 'at' => (int) $newest['at'] );
             }
         }
         return $best;
+    }
+
+    /**
+     * Of one release's items of one kind, the newest that names this user: the latest recorded,
+     * and of items recorded in the same second the higher version. Null when none names them.
+     */
+    private static function newest_item( array $items, $user_id ) {
+        $newest = null;
+        foreach ( $items as $item ) {
+            if ( ! in_array( (int) $user_id, array_map( 'intval', (array) ( $item['users'] ?? array() ) ), true ) ) {
+                continue;
+            }
+            if ( null === $newest
+                || (int) $item['at'] > (int) $newest['at']
+                || ( (int) $item['at'] === (int) $newest['at'] && version_compare( (string) $item['version'], (string) $newest['version'], '>' ) ) ) {
+                $newest = $item;
+            }
+        }
+        return $newest;
     }
 
     /**
