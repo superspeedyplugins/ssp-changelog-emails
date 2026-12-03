@@ -8,7 +8,7 @@ Stable tag: 1.9.0
 License: GPL-3.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-3.0.html
 
-The store's own Super Speedy Emails Support Email types: product-update (changelog) emails to plugin owners when a new version is on the update server, and the early access lifecycle emails ("your build is ready" and "the change you asked for is released").
+The store's own Super Speedy Emails Support Email types: product-update (changelog) emails to plugin owners when a new version is on the update server, one changelog digest for pass and pack holders, the pass expired emails, and the early access lifecycle emails ("your build is ready" and "the change you asked for is released").
 
 == Description ==
 
@@ -48,6 +48,10 @@ When a customer owns the same product directly and through a bundle, any active 
 These sit alongside the core engine's own tokens (`{first_name}`, `{product_name}`, `{unsubscribe_url}`, `{manage_url}`, `{site_name}`, `{site_url}`), which the engine fills per-recipient *after* this plugin runs. Both single-brace (`{changelog}`) and double-brace (`{{changelog}}`) forms are accepted. Any token neither this plugin nor the core recognises is left untouched.
 
 == Changelog ==
+
+= 1.9.2 (3rd December 2026) =
+* Added the "Changelog digest (pass and pack holders)" Support Email type: one email covering every plugin a current pass covers, with a section for each plugin that released since the last one; while a digest record is Active, those customers no longer get each plugin's own changelog email.
+* Added the "Pass expired" Support Email type, with a band for passes that lapsed within the last 6 months or longer ago: what has changed in the plugins the pass covered, with the renewal link; while one is Active, it replaces the per-plugin expired emails for plugins held only through the pass.
 
 = 1.9.1 (3rd December 2026) =
 * Fixed customers who hold a plugin through the All Access Pass or a plugin pack receiving the "since your licence expired" changelog email, and being left out of the "Active licence only" audience; both audiences now ask ssp-licensing.

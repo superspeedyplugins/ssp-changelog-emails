@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Super Speedy Plugins — Changelog Emails
  * Description: The store's own Support Email types for Super Speedy Emails: product-update (changelog) emails to plugin owners when a new version is on the update server, and the early access lifecycle emails ("your build is ready" and "the change you asked for is released"). Requires Super Speedy Emails 1.44.2+; the early access emails need Super Speedy Emails 1.44.3+ and ssp-licensing 1.38.0+.
- * Version:     1.9.1
+ * Version:     1.9.2
  * Author:      Super Speedy Plugins
  * Author URI:  https://www.superspeedyplugins.com
  * License:     GPL-3.0-or-later
@@ -438,6 +438,48 @@ class SSP_Changelog_Emails {
         return self::slug_for( $product_id );
     }
 
+    /** Public: the parsed license-config.json (pass entitlement, SSPCE_Passes). */
+    public static function license_config_data() {
+        return (array) self::license_config();
+    }
+
+    /** Public: the display name for a plugin slug, from its product (pass emails). */
+    public static function name_for_slug( $slug ) {
+        $product_id = (int) array_search( $slug, self::product_map(), true );
+        if ( ! $product_id ) {
+            $post       = get_page_by_path( $slug, OBJECT, 'product' );
+            $product_id = $post ? (int) $post->ID : 0;
+        }
+        return self::name_for( $product_id, $slug );
+    }
+
+    /**
+     * Public: one plugin's section of a pass email: its name, then the newest release with its first
+     * items, and a link carrying the count of everything else since $releases' oldest entry. The same
+     * renderers as the per-plugin changelog email.
+     *
+     * @param array $releases releases_since() output, newest first.
+     */
+    public static function render_section( $slug, $name, $releases, $as_html ) {
+        if ( ! $releases ) {
+            return '';
+        }
+        $latest        = $releases[0];
+        $shown         = array_slice( $latest['items'], 0, self::MAX_ITEMS );
+        $rest_of_this  = count( $latest['items'] ) - count( $shown );
+        $rest_missing  = 0;
+        foreach ( array_slice( $releases, 1 ) as $older ) {
+            $rest_missing += count( $older['items'] );
+        }
+        $changelog_url = self::CHANGELOG_URL . rawurlencode( $slug ) . '/';
+        if ( $as_html ) {
+            return '<h3 style="margin:24px 0 4px;">' . esc_html( $name ) . '</h3>'
+                . self::render_release_html( $latest, $shown, $rest_of_this, $rest_missing, $changelog_url );
+        }
+        return $name . "\n" . str_repeat( '-', strlen( $name ) ) . "\n"
+            . self::render_release_text( $latest, $shown, $rest_of_this, $rest_missing, $changelog_url );
+    }
+
     /** Public: does a {slug}.json ship on the update server? One stat (early access emails). */
     public static function plugin_ships( $slug ) {
         return self::ships( $slug );
@@ -834,6 +876,11 @@ class SSP_Changelog_Emails {
         // Older engines have no settings on the context: treat that as "all owners",
         // which is exactly what this plugin did before the option existed.
         $scope = method_exists( $context, 'setting' ) ? $context->setting( 'audience_scope', 'all' ) : 'all';
+
+        if ( self::pass_email_replaces( $context, $scope ) ) {
+            return false;
+        }
+
         if ( 'active_licence' === $scope ) {
             return self::has_active_licence( $context );
         }
@@ -846,6 +893,46 @@ class SSP_Changelog_Emails {
         // declaration this version does not know. The registry sanitises new saves
         // to `all`; retaining the old permissive fallback keeps deploy order safe.
         return true;
+    }
+
+    /**
+     * Does a pass email stand in for this per-plugin changelog email for this person?
+     *
+     *   - A current pass or pack covers the plugin and an Active "Changelog digest" record exists: the
+     *     digest tells them, so no per-plugin email in any audience.
+     *   - The audience is an expired band, their lapsed pass covered the plugin, they have no DIRECT
+     *     ownership row for it (a plugin they also bought follows that row, as before), and an Active
+     *     "Pass expired" record exists: that email tells them instead.
+     *
+     * Only while such a record is Active, so turning the pass emails off can never leave pass holders
+     * with neither. Plan: .docs/2026-12-03-changelog-digest-for-pass-holders.md.
+     */
+    private static function pass_email_replaces( $context, $scope ) {
+        if ( ! class_exists( 'SSPCE_Pass_Emails' ) || ! function_exists( 'wpi_license_summary' ) ) {
+            return false;
+        }
+        $digest  = SSPCE_Pass_Emails::has_active( SSPCE_Pass_Emails::DIGEST );
+        $expired = SSPCE_Pass_Emails::has_active( SSPCE_Pass_Emails::EXPIRED );
+        if ( ! $digest && ! $expired ) {
+            return false; // the common case on any site without pass emails: no licence lookups at all
+        }
+        $user_id = self::user_id_for( $context );
+        $slug    = isset( $context->product_id ) ? self::slug_for( $context->product_id ) : '';
+        if ( $user_id <= 0 || '' === $slug ) {
+            return false;
+        }
+        if ( $digest && SSPCE_Passes::current_covers( $user_id, $slug ) ) {
+            return true;
+        }
+        if ( $expired && 0 === strpos( (string) $scope, 'expired_' ) && SSPCE_Passes::lapsed_covers( $user_id, $slug ) ) {
+            foreach ( self::matching_licence_rows( $context ) as $row ) {
+                if ( ! empty( $row->direct ) ) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -924,6 +1011,11 @@ class SSP_Changelog_Emails {
             self::$licensing_active[ $key ] = is_array( $summary ) && ! empty( $summary['count'] ) && (int) $summary['count'] > 0;
         }
         return self::$licensing_active[ $key ];
+    }
+
+    /** Public: the WordPress user behind a context's subscriber (pass emails). */
+    public static function user_id_for_context( $context ) {
+        return self::user_id_for( $context );
     }
 
     /** WordPress user behind the subscriber: the linked user, else the account with that email. */
@@ -1341,3 +1433,8 @@ add_action( 'plugins_loaded', array( 'SSP_Changelog_Emails', 'init' ) );
 // The early access lifecycle types: "your build is ready" and "the change you asked for is released".
 require_once __DIR__ . '/includes/class-sspce-early-access.php';
 add_action( 'plugins_loaded', array( 'SSPCE_Early_Access', 'init' ) );
+
+// Pass and pack holders: one changelog digest, and the pass expired emails (1.9.2).
+require_once __DIR__ . '/includes/class-sspce-passes.php';
+require_once __DIR__ . '/includes/class-sspce-pass-emails.php';
+add_action( 'plugins_loaded', array( 'SSPCE_Pass_Emails', 'init' ) );
