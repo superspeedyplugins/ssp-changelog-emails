@@ -49,6 +49,9 @@ These sit alongside the core engine's own tokens (`{first_name}`, `{product_name
 
 == Changelog ==
 
+= 1.9.1 (3rd December 2026) =
+* Fixed customers who hold a plugin through the All Access Pass or a plugin pack receiving the "since your licence expired" changelog email, and being left out of the "Active licence only" audience; both audiences now ask ssp-licensing.
+
 = 1.9.0 (3rd December 2026) =
 * A tester sent several builds of one release before they could be emailed now gets one "your build is ready" email, for the newest build, instead of one per build.
 

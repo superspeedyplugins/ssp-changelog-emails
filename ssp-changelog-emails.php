@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Super Speedy Plugins — Changelog Emails
  * Description: The store's own Support Email types for Super Speedy Emails: product-update (changelog) emails to plugin owners when a new version is on the update server, and the early access lifecycle emails ("your build is ready" and "the change you asked for is released"). Requires Super Speedy Emails 1.44.2+; the early access emails need Super Speedy Emails 1.44.3+ and ssp-licensing 1.38.0+.
- * Version:     1.9.0
+ * Version:     1.9.1
  * Author:      Super Speedy Plugins
  * Author URI:  https://www.superspeedyplugins.com
  * License:     GPL-3.0-or-later
@@ -76,6 +76,12 @@ class SSP_Changelog_Emails {
      */
     const ACTIVE_LICENCE_DAYS = 365;
 
+    /** "user:slug" => bool, ssp-licensing's answer memoised for the run. */
+    private static $licensing_active = array();
+
+    /** Whether the missing-ssp-licensing warning has been logged this request. */
+    private static $licensing_missing_reported = false;
+
     public static function init() {
         // Only wire up if the core engine (with the type registry) is present.
         if ( ! function_exists( 'sse_register_support_email_type' ) ) {
@@ -86,6 +92,8 @@ class SSP_Changelog_Emails {
         // Expose our product→slug map to the core admin "Changelog automation"
         // screen so it can show which products are mapped.
         add_filter( 'sse_changelog_product_map', array( __CLASS__, 'filter_product_map' ) );
+
+        add_action( 'admin_notices', array( __CLASS__, 'admin_notice_licensing_missing' ) );
     }
 
     /**
@@ -860,8 +868,11 @@ class SSP_Changelog_Emails {
      *
      * A bundle owner (direct = 0) usually has no licence meta of their own, so they
      * qualify through the one-year limb while their bundle purchase is recent and drop
-     * out afterwards. That is the intended reading of "active": we do not have a
-     * separate licence record to consult for them.
+     * out afterwards, unless ssp-licensing still counts a licence for them.
+     *
+     * When no row is current, ssp-licensing has the last word (licensing_says_active):
+     * a pass or pack that is not a Product Bundle leaves no row, only a
+     * license-config.json rule. Plan: .docs/2026-12-02-expired-audience-ignores-pass-entitlement.md.
      */
     private static function has_active_licence( $context ) {
         $rows = self::matching_licence_rows( $context );
@@ -877,7 +888,78 @@ class SSP_Changelog_Emails {
             }
         }
 
-        return false;
+        // No ownership row is current. The licence may still be: the All Access Pass,
+        // the 2026 Lifetime Plugin Pack, the monthly Super Speedy Pack and the legacy
+        // packs are not Product Bundles, so they create no ownership row for the
+        // plugin, and their entitlement exists only as license-config.json rules.
+        return self::licensing_says_active( $context );
+    }
+
+    /**
+     * Does ssp-licensing count a current licence for this subscriber and plugin?
+     *
+     * The same wpi_collect_licenses() walk that decides activation and My Account,
+     * so every pass, pack and group rule counts exactly as the licence server counts
+     * it. It loads the customer's orders, so it is asked only once the ownership rows
+     * have failed, and memoised per user and plugin for the run.
+     *
+     * Without ssp-licensing the old, ownership-row-only answer stands (false here),
+     * and that is reported, not hidden: see report_licensing_missing().
+     */
+    private static function licensing_says_active( $context ) {
+        if ( ! function_exists( 'wpi_license_summary' ) ) {
+            self::report_licensing_missing();
+            return false;
+        }
+
+        $user_id = self::user_id_for( $context );
+        $slug    = isset( $context->product_id ) ? self::slug_for( $context->product_id ) : '';
+        if ( $user_id <= 0 || '' === $slug ) {
+            return false;
+        }
+
+        $key = $user_id . ':' . $slug;
+        if ( ! isset( self::$licensing_active[ $key ] ) ) {
+            $summary = wpi_license_summary( $user_id, $slug );
+            self::$licensing_active[ $key ] = is_array( $summary ) && ! empty( $summary['count'] ) && (int) $summary['count'] > 0;
+        }
+        return self::$licensing_active[ $key ];
+    }
+
+    /** WordPress user behind the subscriber: the linked user, else the account with that email. */
+    private static function user_id_for( $context ) {
+        $sub = isset( $context->subscriber ) ? $context->subscriber : null;
+        if ( ! $sub ) {
+            return 0;
+        }
+        if ( ! empty( $sub->wp_user_id ) ) {
+            return (int) $sub->wp_user_id;
+        }
+        $user = ! empty( $sub->email ) ? get_user_by( 'email', $sub->email ) : false;
+        return $user ? (int) $user->ID : 0;
+    }
+
+    /**
+     * ssp-licensing is not loaded, so pass and pack holders can land in an expired
+     * audience. Logged once per request, and shown to administrators on every admin
+     * screen (the Support Email plan included) by admin_notice_licensing_missing().
+     */
+    private static function report_licensing_missing() {
+        if ( self::$licensing_missing_reported ) {
+            return;
+        }
+        self::$licensing_missing_reported = true;
+        error_log( 'ssp-changelog-emails: ssp-licensing is not active, so pass and pack licences are not checked; their holders can enter the expired changelog audiences.' );
+    }
+
+    /** Admin notice while ssp-licensing is missing; licence-dependent audiences are unreliable without it. */
+    public static function admin_notice_licensing_missing() {
+        if ( function_exists( 'wpi_license_summary' ) || ! current_user_can( 'manage_options' ) ) {
+            return;
+        }
+        echo '<div class="notice notice-error"><p>'
+            . esc_html__( 'Changelog Emails: ssp-licensing is not active, so the "Active licence only" and "Expired ..." audiences judge licences from ownership rows alone. Customers who hold a plugin through the All Access Pass or a plugin pack can be emailed as expired, or left out of "Active licence only".', 'ssp-changelog-emails' )
+            . '</p></div>';
     }
 
     /** Does one ownership row represent a current licence? */
