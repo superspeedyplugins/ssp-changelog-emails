@@ -49,6 +49,9 @@ These sit alongside the core engine's own tokens (`{first_name}`, `{product_name
 
 == Changelog ==
 
+= 1.9.1 (3rd December 2026) =
+* A "your build is ready" email for an early access build is no longer sent once the plugin's customer release has reached or passed that build's version.
+
 = 1.9.0 (3rd December 2026) =
 * A tester sent several builds of one release before they could be emailed now gets one "your build is ready" email, for the newest build, instead of one per build.
 

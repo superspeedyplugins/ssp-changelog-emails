@@ -5,6 +5,8 @@
  *
  *   early_access_build_ready  "Your build is ready to try": to each grantee when a release's stage
  *                             moves into built or testing, or it gets a new build at that stage.
+ *                             Not sent once the update server ({slug}.json) offers that version
+ *                             or a later one.
  *   early_access_released     "The change you asked for is released": to the customer whose request
  *                             the release came from, once it is released AND the plugin version
  *                             containing it is on the update server ({slug}.json).
@@ -470,7 +472,8 @@ class SSPCE_Early_Access {
      * a newer one is superseded and never sent (1.8.1): on live, 2 December 2026, one release took
      * eleven builds while its tester could not be emailed, and the backlog then sent one email per
      * build, oldest first. If the newest is already sent, or not ready (the release moved on), the
-     * release has nothing due; an older item never takes its place.
+     * release has nothing due; an older item never takes its place. A build the update server's
+     * customer release has reached or passed is not ready either (1.9.1, item_ready()).
      *
      * @return array{release_id:int,version:string,at:int}|null
      */
@@ -548,16 +551,23 @@ class SSPCE_Early_Access {
             return false;
         }
         $stage = (string) get_post_meta( $release_id, '_ssp_ea_stage', true );
-        if ( self::BUILD === $kind ) {
+        if ( self::BUILD === $kind && ! in_array( $stage, self::BUILD_STAGES, true ) ) {
             // A build overtaken by its release (or moved back to requested) is old news.
-            return in_array( $stage, self::BUILD_STAGES, true );
-        }
-        if ( 'released' !== $stage ) {
             return false;
         }
-        $slug    = self::plugin_slug( $release_id );
-        $current = '' !== $slug ? SSP_Changelog_Emails::current_version( $slug ) : '';
-        return '' !== $current && version_compare( $current, $version, '>=' );
+        if ( self::RELEASED === $kind && 'released' !== $stage ) {
+            return false;
+        }
+        // Whether the update server offers customers this version or a later one. A beta sorts
+        // below its base (6.100.0-beta.13 < 6.100.0), so this is also "at or past the beta's base".
+        $slug     = self::plugin_slug( $release_id );
+        $current  = '' !== $slug ? SSP_Changelog_Emails::current_version( $slug ) : '';
+        $released = '' !== $current && '' !== (string) $version && version_compare( $current, $version, '>=' );
+        // Released waits for it. A build notice stops at it (1.9.1, Dave, 3 December 2026: "a later
+        // release supersedes an earlier release"): the customer release has overtaken the build,
+        // whether or not anyone moved the early access release on. With no plugin, feed or build
+        // version to compare, a build notice stays due.
+        return self::BUILD === $kind ? ! $released : $released;
     }
 
     /**

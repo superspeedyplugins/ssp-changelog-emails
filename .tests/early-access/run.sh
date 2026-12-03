@@ -115,6 +115,13 @@ for _ in 1 2 3 4; do runs; done
 must expect-newest-only
 # A beta build still due when the customer release overtakes it (live: release 1697315, 3 December 2026).
 must beta-build
+if [[ ${SSPCE_NEGATIVE:-} == feed-behind ]]; then
+	# Negative control: the update server stays behind the beta's base, so the build-ready email
+	# must go and the "no email for an overtaken beta" assertion must FAIL.
+	runs
+	if step expect-build-superseded; then echo "NEGATIVE CONTROL FAILED: expect-build-superseded passed with the update server behind the beta"; finish; exit 1; fi
+	echo "NEGATIVE CONTROL OK: expect-build-superseded failed as intended"; finish; exit 0
+fi
 must customer-release
 runs
 must expect-build-superseded
