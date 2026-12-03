@@ -113,6 +113,11 @@ wpx eval 'do_action( "sse_drain_email_queue" );' >>"$EVID/run.log" 2>&1 || true
 must rapid-builds
 for _ in 1 2 3 4; do runs; done
 must expect-newest-only
+# A beta build still due when the customer release overtakes it (live: release 1697315, 3 December 2026).
+must beta-build
+must customer-release
+runs
+must expect-build-superseded
 # The testers own nothing, and the engine reaches them through the type's recipients callback:
 # nothing this plugin or the engine logged during the walk may warn (1.6.7 warned that each tester
 # was outside the audience).

@@ -488,6 +488,51 @@ switch ( $step ) {
 		eat_pass( 'four builds, one email, for the newest (1.45.3); nothing older is due' );
 		break;
 
+	case 'beta-build':
+		// Live, 3 December 2026: release 1697315 (Super Speedy Filters) sat at testing with build
+		// 6.100.0-beta.13 and its build-ready email still due when Filters 6.101.0, which contains
+		// that beta's changes, was released to customers. Here: a beta build at testing, not yet sent.
+		eat_mark();
+		$id = eat_create_release( 'e', 'Send history search', '1.46.0-beta.13' );
+		// Its one tester is the late tester. The other two have each had five build-ready emails
+		// by this point of the walk, the record's frequency cap for a day, so an email withheld
+		// from them would prove nothing about this build (the first run of these steps passed for
+		// that reason).
+		foreach ( SSP_Early_Access::granted_users( $id ) as $uid ) {
+			SSP_Early_Access::revoke( $id, $uid );
+		}
+		if ( ! SSP_Early_Access::grant( $id, eat_user( EAT_LATE )->ID ) || array( (int) eat_user( EAT_LATE )->ID ) !== array_map( 'intval', SSP_Early_Access::granted_users( $id ) ) ) {
+			eat_fail( 'release e should be granted to the late tester alone' );
+		}
+		eat_set_build( $id, 'e', '1.46.0-beta.13' );
+		update_post_meta( $id, '_ssp_ea_stage', 'testing' );
+		SSP_Early_Access::flush_release_changes();
+		if ( ! wp_next_scheduled( 'sspce_ea_run', array( (int) eat_record( 'sspce-ea-build-ready' )->id ) ) ) {
+			eat_fail( 'the beta build queued no run of the build-ready email' );
+		}
+		eat_pass( "release $id at testing with build 1.46.0-beta.13, one tester; its build-ready run is queued, not yet run" );
+		break;
+
+	case 'customer-release':
+		// The plugin is released to customers past the beta's base version before the run happens.
+		// The early access release itself stays at testing: nobody moved it to released.
+		eat_set_assets_version( '1.47.0' );
+		if ( 'testing' !== get_post_meta( eat_release( 'e' ), '_ssp_ea_stage', true ) ) {
+			eat_fail( 'release e should still be at testing' );
+		}
+		eat_pass( 'update server now offers 1.47.0 (past the beta base 1.46.0); release e still at testing' );
+		break;
+
+	case 'expect-build-superseded':
+		// Dave, 3 December 2026: "a later release supersedes an earlier release, so if something
+		// was queued for release 1 and then later release 2 comes along, release 1 should be stopped".
+		$m = eat_new_mails( EAT_LATE );
+		if ( $m ) {
+			eat_fail( 'the customer release 1.47.0 is out, yet the build-ready email for 1.46.0-beta.13 was still sent: ' . wp_json_encode( array_map( static function ( $x ) { return $x['subject'] . ' (' . basename( $x['html'] ) . ')'; }, $m ) ) );
+		}
+		eat_pass( 'no build-ready email for a beta the customer release has overtaken' );
+		break;
+
 	case 'finish':
 		// Put the shared journey site back in the mode the other sessions use it in.
 		update_option( 'sse_test_mode', 'log_only' );
