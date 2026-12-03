@@ -351,6 +351,12 @@ switch ( $step ) {
 	case 'update-server':
 		eat_mark();
 		eat_set_assets_version( '1.44.3' );
+		// The next step uses the released record's real scheduled check, which only runs a record
+		// at or after its hour on the same day. Seeding set that hour; a walk that crossed midnight
+		// since is at an earlier hour and the check skipped it (Release desk gate, 2 December 2026,
+		// 23:00 UTC; reproduced at 00:00 UTC). Set it to this hour, as expect-catchup does for the
+		// build-ready record.
+		SSE_Support_Rules::update( eat_record( 'sspce-ea-released' )->id, array( 'schedule' => array( 'days' => array( 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday' ), 'hour' => (int) wp_date( 'G' ) ) ) );
 		eat_pass( 'update server now offers 1.44.3' );
 		break;
 
